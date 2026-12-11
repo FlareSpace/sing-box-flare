@@ -1,6 +1,6 @@
 # sing-box
 
-> **Note**: Custom fork of sing-box tailored for FlareVPN (v1.14.8 + XHTTP support).
+> **Note**: Custom fork of sing-box tailored for FlareVPN (v1.14.9 + XHTTP support).
 
 The universal proxy platform.
 
