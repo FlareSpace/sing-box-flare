@@ -41,6 +41,8 @@ type Client struct {
 	baseRequestURL2 url.URL
 	getHTTPClient   func() (DialerClient, *XmuxClient)
 	getHTTPClient2  func() (DialerClient, *XmuxClient)
+	xmuxManagers    []*XmuxManager
+	closeOnce       sync.Once
 }
 
 func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, options option.V2RayXHTTPOptions, tlsConfig tls.Config) (adapter.V2RayClientTransport, error) {
@@ -64,8 +66,12 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 	})
 	getHTTPClient := func() (DialerClient, *XmuxClient) {
 		xmuxClient := xmuxManager.GetXmuxClient(ctx)
+		if xmuxClient == nil {
+			return nil, nil
+		}
 		return xmuxClient.XmuxConn.(DialerClient), xmuxClient
 	}
+	xmuxManagers := []*XmuxManager{xmuxManager}
 	baseRequestURL2 := baseRequestURL
 	getHTTPClient2 := getHTTPClient
 	if options.Download != nil {
@@ -102,8 +108,12 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 		})
 		getHTTPClient2 = func() (DialerClient, *XmuxClient) {
 			xmuxClient2 := xmuxManager2.GetXmuxClient(ctx)
+			if xmuxClient2 == nil {
+				return nil, nil
+			}
 			return xmuxClient2.XmuxConn.(DialerClient), xmuxClient2
 		}
+		xmuxManagers = append(xmuxManagers, xmuxManager2)
 	}
 	return &Client{
 		ctx:             ctx,
@@ -112,6 +122,7 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 		getHTTPClient2:  getHTTPClient2,
 		baseRequestURL:  baseRequestURL,
 		baseRequestURL2: baseRequestURL2,
+		xmuxManagers:    xmuxManagers,
 	}, nil
 }
 
@@ -133,6 +144,9 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 	requestURL2 := c.baseRequestURL2
 	httpClient, xmuxClient := c.getHTTPClient()
 	httpClient2, xmuxClient2 := c.getHTTPClient2()
+	if httpClient == nil || httpClient2 == nil {
+		return nil, E.New("client is closed")
+	}
 	if xmuxClient != nil {
 		xmuxClient.AddOpenUsage(1)
 	}
@@ -235,6 +249,10 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 				if dynamicXmuxClient != nil && (dynamicXmuxClient.LeftRequests.Add(-1) <= 0 ||
 					(dynamicXmuxClient.UnreusableAt != time.Time{} && lastWrite.After(dynamicXmuxClient.UnreusableAt))) {
 					dynamicHTTPClient, dynamicXmuxClient = c.getHTTPClient()
+					if dynamicHTTPClient == nil {
+						uploadPipeReader.Interrupt()
+						break
+					}
 				}
 				go func(hClient DialerClient) {
 					err := hClient.PostPacket(
@@ -260,6 +278,11 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 }
 
 func (c *Client) Close() error {
+	c.closeOnce.Do(func() {
+		for _, xmuxManager := range c.xmuxManagers {
+			xmuxManager.Close()
+		}
+	})
 	return nil
 }
 

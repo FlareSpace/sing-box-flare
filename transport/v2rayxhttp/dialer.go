@@ -110,9 +110,16 @@ func (c *DefaultDialerClient) OpenStream(ctx context.Context, url string, sessio
 	if body != nil {
 		method = c.options.GetNormalizedUplinkHTTPMethod() // stream-up/one
 	}
-	req, _ := http.NewRequestWithContext(context.WithoutCancel(ctx), method, url, body)
+	// the stream outlives the dial context, so it is detached from ctx and
+	// cancelled explicitly when the stream is closed
+	requestCtx, cancelRequest := context.WithCancel(context.WithoutCancel(ctx))
+	req, err := http.NewRequestWithContext(requestCtx, method, url, body)
+	if err != nil {
+		cancelRequest()
+		return nil, nil, nil, err
+	}
 	FillStreamRequest(req, sessionId, "", c.options)
-	wrc = &WaitReadCloser{Wait: make(chan struct{})}
+	wrc = &WaitReadCloser{Wait: make(chan struct{}), cancel: cancelRequest}
 	go func() {
 		resp, err := c.client.Do(req)
 		if err != nil {
@@ -133,7 +140,13 @@ func (c *DefaultDialerClient) OpenStream(ctx context.Context, url string, sessio
 		}
 		wrc.(*WaitReadCloser).Set(resp.Body)
 	}()
-	<-gotConn.Wait()
+	select {
+	case <-gotConn.Wait():
+	case <-ctx.Done():
+		cancelRequest()
+		<-gotConn.Wait()
+		return nil, nil, nil, ctx.Err()
+	}
 	return
 }
 
@@ -210,7 +223,8 @@ func (c *DefaultDialerClient) PostPacket(ctx context.Context, url string, sessio
 }
 
 type WaitReadCloser struct {
-	Wait chan struct{}
+	Wait   chan struct{}
+	cancel context.CancelFunc
 	io.ReadCloser
 }
 
@@ -234,6 +248,9 @@ func (w *WaitReadCloser) Read(b []byte) (int, error) {
 }
 
 func (w *WaitReadCloser) Close() error {
+	if w.cancel != nil {
+		w.cancel()
+	}
 	if w.ReadCloser != nil {
 		return w.ReadCloser.Close()
 	}

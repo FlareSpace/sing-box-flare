@@ -230,7 +230,23 @@ func getProxyDelay(server *Server) func(w http.ResponseWriter, r *http.Request) 
 		ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond*time.Duration(timeout))
 		defer cancel()
 
-		delay, err := urltest.URLTest(ctx, url, proxy)
+		// waiting for the result separately since some transports do not cancel dialing with the context
+		type delayResult struct {
+			delay uint16
+			err   error
+		}
+		resultChan := make(chan delayResult, 1)
+		go func() {
+			delay, testErr := urltest.URLTest(ctx, url, proxy)
+			resultChan <- delayResult{delay: delay, err: testErr}
+		}()
+		var delay uint16
+		select {
+		case result := <-resultChan:
+			delay, err = result.delay, result.err
+		case <-ctx.Done():
+			err = ctx.Err()
+		}
 		defer func() {
 			realTag := group.RealTag(proxy, N.NetworkTCP)
 			if err != nil {
