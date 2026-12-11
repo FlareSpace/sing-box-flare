@@ -58,7 +58,6 @@ type XmuxManager struct {
 	connections int32
 	newConnFunc func() XmuxConn
 	xmuxClients []*XmuxClient
-	closed      bool
 	mtx         sync.Mutex
 }
 
@@ -94,10 +93,6 @@ func (m *XmuxManager) newXmuxClient() *XmuxClient {
 func (m *XmuxManager) Close() {
 	m.mtx.Lock()
 	defer m.mtx.Unlock()
-	if m.closed {
-		return
-	}
-	m.closed = true
 	for _, xmuxClient := range m.xmuxClients {
 		xmuxClient.Close()
 	}
@@ -107,9 +102,6 @@ func (m *XmuxManager) Close() {
 func (m *XmuxManager) GetXmuxClient(ctx context.Context) *XmuxClient {
 	m.mtx.Lock()
 	defer m.mtx.Unlock()
-	if m.closed {
-		return nil
-	}
 	var evicted []*XmuxClient
 	for i := 0; i < len(m.xmuxClients); {
 		xmuxClient := m.xmuxClients[i]
