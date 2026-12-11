@@ -297,10 +297,21 @@ func getBaseRequestURL(options *option.V2RayXHTTPBaseOptions, dest M.Socksaddr, 
 }
 
 func decideHTTPVersion(tlsConfig tls.Config) string {
-	if tlsConfig != nil && len(tlsConfig.NextProtos()) > 0 && tlsConfig.NextProtos()[0] == "h3" {
-		return "3"
+	if tlsConfig == nil {
+		return "1.1"
 	}
-	return "2"
+	nextProtos := tlsConfig.NextProtos()
+	if len(nextProtos) != 1 {
+		return "2"
+	}
+	switch nextProtos[0] {
+	case "http/1.1":
+		return "1.1"
+	case "h3":
+		return "3"
+	default:
+		return "2"
+	}
 }
 
 func createHTTPClient(dest M.Socksaddr, dialer N.Dialer, options *option.V2RayXHTTPBaseOptions, tlsConfig tls.Config) DialerClient {
@@ -310,7 +321,7 @@ func createHTTPClient(dest M.Socksaddr, dialer N.Dialer, options *option.V2RayXH
 		if err != nil {
 			return nil, err
 		}
-		if httpVersion == "2" {
+		if tlsConfig != nil && httpVersion != "3" {
 			return tls.ClientHandshake(ctxInner, conn, tlsConfig)
 		}
 		return conn, nil
